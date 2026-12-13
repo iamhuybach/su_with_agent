@@ -101,7 +101,7 @@ def render_starter_config(
             "architect_complex": {
                 "transport": "claude_headless",
                 "model": "claude-fable-5-2",
-                "effort": "high",
+                "effort": "medium",
             },
             "reviewer_fast": {
                 "transport": "antigravity_subagent",
@@ -116,7 +116,7 @@ def render_starter_config(
             "adversarial_gate": {
                 "transport": "claude_headless",
                 "model": "claude-fable-5-2",
-                "effort": "high",
+                "effort": "medium",
             },
         },
     }
@@ -367,27 +367,37 @@ def link_shared_plugins(
         )
 
     if include_claude_shim:
-        claude_settings = {
+        existing_claude: dict[str, Any] = {
             "$schema": "https://json.schemastore.org/claude-code-settings.json",
-            "hooks": {
-                "PreToolUse": [
-                    {
-                        "matcher": "Bash|Edit|Write|NotebookEdit",
-                        "hooks": [
-                            {
-                                "type": "command",
-                                "command": "python -m agent_kit.hooks.safety_guard --runtime claude",
-                            }
-                        ],
-                    }
-                ]
-            },
         }
+        claude_path = target_root / ".claude" / "settings.json"
+        if claude_path.is_file():
+            try:
+                loaded_c = json.loads(claude_path.read_text(encoding="utf-8"))
+                if isinstance(loaded_c, dict):
+                    existing_claude = loaded_c
+            except Exception:
+                pass
+        perms = existing_claude.get("permissions")
+        if isinstance(perms, dict) and isinstance(perms.get("allow"), list):
+            if "Edit(/.ai/tasks/*/spec.md)" not in perms["allow"]:
+                perms["allow"].append("Edit(/.ai/tasks/*/spec.md)")
+        existing_claude.setdefault("hooks", {})["PreToolUse"] = [
+            {
+                "matcher": "Bash|Edit|Write|NotebookEdit",
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "python -m agent_kit.hooks.safety_guard --runtime claude",
+                    }
+                ],
+            }
+        ]
         planned.append(
             _plan_file(
                 target_root,
                 ".claude/settings.json",
-                (json.dumps(claude_settings, indent=2) + "\n").encode("utf-8"),
+                (json.dumps(existing_claude, indent=2) + "\n").encode("utf-8"),
                 lock_hashes,
                 force,
             )
@@ -563,11 +573,23 @@ def run_doctor(repo_root: Path, global_home: Path | None = None) -> tuple[bool, 
     except Exception as exc:
         return False, [f"[FAIL] Configuration invalid: {exc}"]
 
+    uses_claude_cli = False
     for role_name in cfg.data.get("roles", {}):
         resolved = cfg.resolve_role_model(role_name)
+        if resolved.transport == "claude_headless":
+            uses_claude_cli = True
         messages.append(
             f"[PASS] Role `{role_name}` -> alias `{resolved.alias}` ({resolved.transport}: `{resolved.model}` / `{resolved.effort}`)"
         )
+
+    if uses_claude_cli:
+        try:
+            from agent_kit.runner.transports import discover_cli_binary
+
+            claude_exe = discover_cli_binary("claude")
+            messages.append(f"[PASS] External Claude Code CLI binary verified: `{claude_exe}`")
+        except Exception as exc:
+            messages.append(f"[WARN] External Claude Code CLI binary not found on PATH/extensions: {exc}")
 
     enabled_packs: list[str] = list(cfg.data["packs"]["enabled"])
     plugins_json = repo_root / ".agents" / "plugins.json"

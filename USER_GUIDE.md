@@ -42,7 +42,7 @@ Trong Agent Kit v1.0, **Test và Review là các cổng chặn cứng bằng mã
 |---|---|---|---|---|---|
 | **Cổng 1: Deterministic Local Test** | `ak verify [--task <id>]` | CLI tất định (0 LLM token): AST, Ruff, Pytest contract, SQLFluff, Notebook schema, Maven Testcontainers, Secret Scan | **Bắt buộc** | **Bắt buộc** (Phải PASS trước Cổng 2) | **Bắt buộc** (Phải PASS trước Cổng 2) |
 | **Cổng 2: Parallel Specialist Review** | `ak route <id> --emit-workflow` → `run_workflow` → `ak gate ingest-review` | 2–6 Antigravity Specialist Subagents (`pro` & `flash`) chạy **song song** ở chế độ chỉ-đọc | Bỏ qua | **Bắt buộc** (Tối đa 2 vòng sửa lỗi) | **Bắt buộc** (Tối đa 2 vòng sửa lỗi) |
-| **Cổng 3: Cross-Model Adversarial Gate** | `ak gate risk <id>` | **Claude Fable (`claude-fable-5-2` High)** chạy headless độc lập, ký băm SHA-256 từng file đã duyệt | Bỏ qua | Tùy chọn | **Bắt buộc** (Phải PASS sau Cổng 1 & 2) |
+| **Cổng 3: Cross-Model Adversarial Gate** | `ak gate risk <id>` | **Claude Fable (`claude-fable-5-2` Medium)** chạy headless độc lập, ký băm SHA-256 từng file đã duyệt | Bỏ qua | Tùy chọn | **Bắt buộc** (Phải PASS sau Cổng 1 & 2) |
 | **Cổng 4: Runtime Proof & Smoke** | `ak probe` + Runbook tiếng Việt | Hybrid Read-Only SQL Probe (Postgres tự động / Fabric SQL + Fallback) + Xác nhận của bạn | Bỏ qua | Khi có signal `runtime_proof_required` | **Bắt buộc** |
 
 ### 2.2. Các Luật Thép Bảo Vệ Chất Lượng

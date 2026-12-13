@@ -87,7 +87,7 @@ def test_transports_ban_materialize_blocks_and_guard_immutability(tmp_path: Path
     with raises(TransportError, match="violated read-only immutability"):
         assert_repo_immutable(tmp_path, before, "ReadOnlyCheck")
 
-    fable = ResolvedModel("architect_complex", "claude_headless", "claude-fable-5-2", "high")
+    fable = ResolvedModel("architect_complex", "claude_headless", "claude-fable-5-2", "medium")
     cmd = build_headless_command(fable, Path("/usr/bin/claude"), spec_output_schema())
     assert "--model" in cmd and "claude-fable-5-2" in cmd
     assert "--tools" in cmd and "Read,Glob,Grep" in cmd

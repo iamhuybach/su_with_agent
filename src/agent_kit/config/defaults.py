@@ -57,7 +57,7 @@ CORE_DEFAULTS: dict[str, Any] = {
         "architect_complex": {
             "transport": "claude_headless",
             "model": "claude-fable-5-2",
-            "effort": "high",
+            "effort": "medium",
         },
         # Parallel Specialist Subagents inside Antigravity
         "reviewer_fast": {
@@ -74,7 +74,7 @@ CORE_DEFAULTS: dict[str, Any] = {
         "adversarial_gate": {
             "transport": "claude_headless",
             "model": "claude-fable-5-2",
-            "effort": "high",
+            "effort": "medium",
         },
     },
     "roles": {

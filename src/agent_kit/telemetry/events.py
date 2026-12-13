@@ -247,7 +247,7 @@ def build_task_dag(
             "stage": "review",
             "status": gates.get("adversarial_risk_gate", "not_required"),
             "model": str(adv_m.get("actual") or adv_m.get("expected") or adv_m.get("model") or "n/a"),
-            "effort": str(adv_m.get("effort") or "high"),
+            "effort": str(adv_m.get("effort") or "medium"),
             "duration_ms": durations.get("adversarial_risk_gate", 0),
             "subtitle": f"Cross-Model SHA-256 ({len(file_hashes)} files)" if file_hashes else "Cross-Model Challenge",
         },

@@ -11,6 +11,7 @@ Key architectural upgrades over legacy `agent_runner.py`:
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import os
@@ -52,6 +53,34 @@ def _natural_version_key(path: Path) -> tuple[int, ...]:
     return tuple(int(part) for part in re.findall(r"\d+", path.as_posix()))
 
 
+@functools.lru_cache(maxsize=8)
+def _cached_ide_extension_binary(kind: str) -> Path | None:
+    home = Path.home()
+    if kind == "agy":
+        for name in ("agy.exe", "agy"):
+            p = home / ".gemini" / "bin" / name
+            if p.is_file():
+                return p.resolve()
+        return None
+    if kind == "claude":
+        ext_roots = [home / ".cursor" / "extensions", home / ".vscode" / "extensions"]
+        patterns = [
+            "anthropic.claude-code-*/resources/native-binary/claude.exe",
+            "anthropic.claude-code-*/resources/native-binary/claude",
+        ]
+        found = [
+            p
+            for root in ext_roots
+            if root.is_dir()
+            for pat in patterns
+            for p in root.glob(pat)
+            if p.is_file()
+        ]
+        if found:
+            return sorted(found, key=_natural_version_key, reverse=True)[0].resolve()
+    return None
+
+
 def discover_cli_binary(kind: str, environment: dict[str, str] | None = None) -> Path:
     """Discover `claude` or `agy` across env vars, PATH, `~/.gemini/bin`, and IDE extension bundles."""
     env = os.environ if environment is None else environment
@@ -74,29 +103,9 @@ def discover_cli_binary(kind: str, environment: dict[str, str] | None = None) ->
     if on_path:
         return Path(on_path).resolve()
 
-    home = Path.home()
-    if kind == "agy":
-        for name in ("agy.exe", "agy"):
-            p = home / ".gemini" / "bin" / name
-            if p.is_file():
-                return p.resolve()
-
-    if kind == "claude":
-        ext_roots = [home / ".cursor" / "extensions", home / ".vscode" / "extensions"]
-        patterns = [
-            "anthropic.claude-code-*/resources/native-binary/claude.exe",
-            "anthropic.claude-code-*/resources/native-binary/claude",
-        ]
-        found = [
-            p
-            for root in ext_roots
-            if root.is_dir()
-            for pat in patterns
-            for p in root.glob(pat)
-            if p.is_file()
-        ]
-        if found:
-            return sorted(found, key=_natural_version_key, reverse=True)[0].resolve()
+    cached = _cached_ide_extension_binary(kind)
+    if cached is not None:
+        return cached
 
     raise TransportError(
         f"Cannot locate `{cmd_name}` CLI. Set `{env_var}` or add `{cmd_name}` to PATH."

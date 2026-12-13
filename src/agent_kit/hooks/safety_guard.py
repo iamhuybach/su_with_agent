@@ -26,7 +26,10 @@ LOCKED_COMMAND_DENY_RULES: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(GIT_BIN + r"filter-branch\b", re.IGNORECASE), "git history rewrite is prohibited"),
     (re.compile(GIT_BIN + r"clean\b", re.IGNORECASE), "git clean deletes untracked files"),
     (
-        re.compile(r"\b(?:rm|ri|remove-item|erase)(?:\.exe)?\b[^\n;|&]*(?:\s-[A-Za-z]*[rR][A-Za-z]*\b|\s--recursive\b|\s-rec\w*\b)", re.IGNORECASE),
+        re.compile(
+            r"\b(?:rm|ri|remove-item|erase)(?:\.exe)?\b[^\n;|&]*(?:\s-(?:[fFiIvVdD]*[rR][fFiIvVdDrR]*|r(?:ec(?:urse)?)?)\b|\s--recursive\b)",
+            re.IGNORECASE,
+        ),
         "recursive file delete is prohibited",
     ),
     (

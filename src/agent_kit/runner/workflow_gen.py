@@ -67,6 +67,7 @@ phase("Parallel Specialist Review: {task_id}")
 
 def spawn_specialist(item):
     rev_id = item["id"]
+    agent_type = item.get("agent_name") or "research"
     model_tier = item.get("model", "pro")
     if model_tier not in ("inherit", "flash_lite", "flash", "pro"):
         model_tier = "pro"
@@ -83,7 +84,7 @@ def spawn_specialist(item):
         prompt=prompt,
         schema=SCHEMA,
         role=f"Review: {{rev_id}}",
-        type_name="research",
+        type_name=agent_type,
         model=model_tier,
     )
 

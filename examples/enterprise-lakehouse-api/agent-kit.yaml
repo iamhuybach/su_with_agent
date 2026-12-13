@@ -34,7 +34,7 @@ model_aliases:
   architect_complex:
     transport: claude_headless
     model: claude-fable-5-2
-    effort: high
+    effort: medium
   reviewer_fast:
     transport: antigravity_subagent
     model: flash
@@ -46,7 +46,7 @@ model_aliases:
   adversarial_gate:
     transport: claude_headless
     model: claude-fable-5-2
-    effort: high
+    effort: medium
 
 probes:
   max_rows: 50

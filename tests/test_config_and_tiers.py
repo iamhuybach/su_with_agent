@@ -34,8 +34,9 @@ def test_dynamic_model_aliases_and_pack_overlays(tmp_path: Path) -> None:
     assert tier1_arch.model == "claude-opus-5-5"
     assert tier1_arch.transport == "claude_headless"
     assert tier2_arch.model == "claude-fable-5-2"
-    assert tier2_arch.effort == "high"
+    assert tier2_arch.effort == "medium"
     assert risk_gate.model == "claude-fable-5-2"
+    assert risk_gate.effort == "medium"
 
     # Domain packs merged specialist reviewers automatically
     reviewers = cfg.data["reviewers"]
