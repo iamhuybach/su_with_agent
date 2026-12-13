@@ -1,0 +1,215 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/iamhuybach/su_with_agent/schema/agent-kit.schema.json",
+  "title": "Agent Kit Project Configuration",
+  "type": "object",
+  "required": ["schema_version", "project"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "project": {
+      "type": "object",
+      "required": ["id", "name"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]{1,48}$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "summary": {
+          "type": "string"
+        },
+        "invariants": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "packs": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": ["ak-core", "ak-pack-data-eng", "ak-pack-backend-jvm", "ak-mission-control"]
+          }
+        },
+        "local": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "language": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "machine": { "type": "string", "enum": ["en"] },
+        "operator": { "type": "string", "enum": ["vi", "en"] }
+      }
+    },
+    "model_aliases": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["transport", "model"],
+        "additionalProperties": false,
+        "properties": {
+          "transport": {
+            "type": "string",
+            "enum": ["antigravity_inline", "antigravity_subagent", "antigravity_headless", "claude_headless"]
+          },
+          "model": { "type": "string", "minLength": 1 },
+          "effort": { "type": "string", "enum": ["low", "medium", "high", "xhigh", "max"] }
+        }
+      }
+    },
+    "roles": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["alias", "writes"],
+        "additionalProperties": false,
+        "properties": {
+          "alias": { "type": "string" },
+          "writes": { "type": "string", "enum": ["code", "artifact", "none"] },
+          "artifact": { "type": "string" },
+          "timeout_seconds": { "type": "integer", "minimum": 10 }
+        }
+      }
+    },
+    "tiers": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tier0_max_files": { "type": "integer", "minimum": 1, "maximum": 5 },
+        "tier2_min_files": { "type": "integer", "minimum": 3 },
+        "tier2_signals": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "tier2_path_globs": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "reviewers": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "enabled": { "type": "boolean" },
+          "alias": { "type": "string" },
+          "agent_name": { "type": "string" },
+          "description": { "type": "string" },
+          "globs": { "type": "array", "items": { "type": "string" } },
+          "signals": { "type": "array", "items": { "type": "string" } },
+          "always_on_tier2": { "type": "boolean" }
+        }
+      }
+    },
+    "verify": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "exclude_globs": { "type": "array", "items": { "type": "string" } },
+        "lanes": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "enabled": { "type": "boolean" },
+              "kind": {
+                "type": "string",
+                "enum": ["builtin_json", "builtin_toml", "builtin_notebook", "builtin_python_ast", "builtin_secrets", "command"]
+              },
+              "globs": { "type": "array", "items": { "type": "string" } },
+              "command": { "type": "array", "items": { "type": "string" } },
+              "cwd": { "type": "string" },
+              "diagnostic_only": { "type": "boolean" },
+              "required_files": { "type": "array", "items": { "type": "string" } }
+            }
+          }
+        }
+      }
+    },
+    "probes": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "max_rows": { "type": "integer", "minimum": 1, "maximum": 200 },
+        "sources": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "required": ["kind"],
+            "additionalProperties": false,
+            "properties": {
+              "kind": { "type": "string", "enum": ["postgres", "fabric_sql", "docker", "git"] },
+              "dsn_env": { "type": "string" },
+              "endpoint_env": { "type": "string" },
+              "database_env": { "type": "string" },
+              "fallback_mode": { "type": "string", "enum": ["script", "fail"] }
+            }
+          }
+        }
+      }
+    },
+    "memory": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "user_max_chars": { "type": "integer", "minimum": 300, "maximum": 4000 },
+        "project_max_chars": { "type": "integer", "minimum": 500, "maximum": 8000 },
+        "require_approval": { "type": "boolean" },
+        "skill_synthesis_min_occurrences": { "type": "integer", "minimum": 2 }
+      }
+    },
+    "safety": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "protected_read_only_paths": { "type": "array", "items": { "type": "string" } },
+        "extra_denied_command_patterns": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["pattern", "reason"],
+            "additionalProperties": false,
+            "properties": {
+              "pattern": { "type": "string" },
+              "reason": { "type": "string" }
+            }
+          }
+        },
+        "forbidden_context_globs": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "mcp": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "postgres_readonly": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "dsn_env": { "type": "string" }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "name": "ak-pack-data-eng",
+  "displayName": "Agent Kit Data Engineering Pack",
+  "version": "1.0.0",
+  "description": "Medallion Lakehouse (PySpark, Spark SQL, Delta Lake, Microsoft Fabric, Databricks) rules, specialist reviewers, surgical notebook editing, and hybrid SQL evidence probes.",
+  "author": "Agent Kit",
+  "repository": "https://github.com/iamhuybach/su_with_agent",
+  "suggestedPrompts": [
+    "Audit this Delta MERGE notebook for source key uniqueness and rerun idempotency",
+    "Run a read-only evidence probe on the target table grain and null rates",
+    "Slice and inspect only the transformation cells of this .ipynb notebook"
+  ]
+}

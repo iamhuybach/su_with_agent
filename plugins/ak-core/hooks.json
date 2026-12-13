@@ -1,0 +1,52 @@
+{
+  "ak-session-memory": {
+    "enabled": true,
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "python -m agent_kit.hooks.session_start",
+        "timeout": 10
+      }
+    ]
+  },
+  "ak-safety-firewall": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": "run_command|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -m agent_kit.hooks.safety_guard --runtime antigravity",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "ak-passive-observer": {
+    "enabled": true,
+    "PostToolUse": [
+      {
+        "matcher": "run_command|write_file|edit_file|write_to_file|replace_file_content|multi_replace_file_content",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python -m agent_kit.hooks.post_tool_capture",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "ak-stop-curator": {
+    "enabled": true,
+    "Stop": [
+      {
+        "type": "command",
+        "command": "python -m agent_kit.hooks.stop_curator",
+        "timeout": 15
+      }
+    ]
+  }
+}

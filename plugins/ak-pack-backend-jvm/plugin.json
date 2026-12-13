@@ -1,0 +1,13 @@
+{
+  "name": "ak-pack-backend-jvm",
+  "displayName": "Agent Kit Backend JVM & PostgreSQL Pack",
+  "version": "1.0.0",
+  "description": "Java / Spring Boot / JPA / PostgreSQL engineering rules, REST/OpenAPI-to-DDL contract checking, N+1 & security reviewers, and Testcontainers verification.",
+  "author": "Agent Kit",
+  "repository": "https://github.com/iamhuybach/su_with_agent",
+  "suggestedPrompts": [
+    "Check REST DTOs, JPA entities, and PostgreSQL DDL for contract drift",
+    "Review JPA repositories and Specifications for N+1 queries and missing indexes",
+    "Run backend verification and generate a local Docker smoke runbook"
+  ]
+}

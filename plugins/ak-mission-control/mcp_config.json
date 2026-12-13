@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "mission-control": {
+      "command": "python",
+      "args": [
+        "-m",
+        "agent_kit.ui.mcp_server"
+      ]
+    }
+  }
+}

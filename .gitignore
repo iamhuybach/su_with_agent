@@ -1,0 +1,21 @@
+# Python & packaging
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+dist/
+build/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+
+# Agent Kit ephemeral runtime & local memory state
+.ai/.tmp/
+.ai/events.jsonl
+.ai/last_verify.json
+.ai/memory/snapshots/
+.ai/memory/episodes.db*
+*.local.yaml
+.env
+.env.*

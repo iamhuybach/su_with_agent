@@ -1,0 +1,19 @@
+# Reference Profile: Standalone JVM / Spring Boot + PostgreSQL Microservice
+schema_version: 1
+
+project:
+  id: backend-order-service
+  name: Backend Order Microservice
+  summary: Spring Boot 3 / JPA / PostgreSQL REST API verified via Testcontainers.
+  invariants:
+    - Read endpoints must use @Transactional(readOnly = true) and bounded pagination.
+    - Dynamic JPA Specifications must match composite indexes declared in SQL DDL.
+
+packs:
+  enabled:
+    - ak-core
+    - ak-pack-backend-jvm
+
+language:
+  machine: en
+  operator: vi

@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "ak-postgres-readonly": {
+      "command": "uvx",
+      "args": [
+        "--from",
+        "postgres-mcp==0.3.0",
+        "postgres-mcp",
+        "--access-mode=restricted"
+      ],
+      "env": {
+        "DATABASE_URI": "${AK_POSTGRES_READONLY_URL}"
+      }
+    }
+  }
+}

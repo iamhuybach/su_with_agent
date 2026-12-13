@@ -1,0 +1,13 @@
+{
+  "name": "ak-core",
+  "displayName": "Agent Kit Core Harness",
+  "version": "1.0.0",
+  "description": "Adaptive 3-Tier engineering workflow, PreToolUse safety firewall, token-surgical context slicer, parallel review orchestration, and 3-tier self-learning memory.",
+  "author": "Agent Kit",
+  "repository": "https://github.com/iamhuybach/su_with_agent",
+  "suggestedPrompts": [
+    "Classify this request with ak classify and propose the execution tier",
+    "Run parallel specialist review on the active task",
+    "Show pending self-learning memory and skill proposals"
+  ]
+}

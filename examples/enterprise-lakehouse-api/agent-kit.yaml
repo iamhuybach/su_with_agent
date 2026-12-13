@@ -1,0 +1,70 @@
+# Reference Profile: Medallion Lakehouse (Spark/Delta/Fabric) + Spring Boot/PostgreSQL Serving API
+# 100% Sanitized — contains zero proprietary table, entity, or tenant identifiers.
+schema_version: 1
+
+project:
+  id: lakehouse-serving-platform
+  name: Enterprise Lakehouse & Serving API Platform
+  summary: Medallion Lakehouse (Bronze/Silver/Gold) feeding a PostgreSQL-backed Spring Boot REST Serving API.
+  invariants:
+    - Bronze, Silver, and Gold reside in isolated Lakehouse schemas; Gold never reads another Gold table.
+    - Shared canonical entity keys and deterministic hash UUIDs are computed in Silver, never duplicated ad-hoc in Gold.
+    - Serving REST API reads PostgreSQL serving tables synced from Gold; PostgreSQL DDL, JPA Entities, and DTOs must stay 100% aligned.
+    - All batch MERGE operations must prove source match-key uniqueness and 15-minute micro-batch rerun idempotency.
+
+packs:
+  enabled:
+    - ak-core
+    - ak-pack-data-eng
+    - ak-pack-backend-jvm
+
+language:
+  machine: en
+  operator: vi
+
+model_aliases:
+  main_orchestrator:
+    transport: antigravity_inline
+    model: gemini-pro
+    effort: high
+  architect_standard:
+    transport: claude_headless
+    model: claude-opus-5-5
+    effort: medium
+  architect_complex:
+    transport: claude_headless
+    model: claude-fable-5-2
+    effort: high
+  reviewer_fast:
+    transport: antigravity_subagent
+    model: flash
+    effort: medium
+  reviewer_deep:
+    transport: antigravity_subagent
+    model: pro
+    effort: high
+  adversarial_gate:
+    transport: claude_headless
+    model: claude-fable-5-2
+    effort: high
+
+probes:
+  max_rows: 50
+  sources:
+    fabric_dev:
+      kind: fabric_sql
+      endpoint_env: AK_FABRIC_SQL_ENDPOINT
+      database_env: AK_FABRIC_DATABASE
+      fallback_mode: script
+    postgres_serving:
+      kind: postgres
+      dsn_env: AK_POSTGRES_READONLY_URL
+    docker_local:
+      kind: docker
+    git_local:
+      kind: git
+
+mcp:
+  postgres_readonly:
+    enabled: true
+    dsn_env: AK_POSTGRES_READONLY_URL

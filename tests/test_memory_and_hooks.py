@@ -1,0 +1,176 @@
+"""Tests for 3-Tier Memory Store, FTS5 Episodic Search, Skill Synthesis, Rollback, and Hooks."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import yaml
+
+from agent_kit.hooks.post_tool_capture import handle_post_tool
+from tests._compat import raises
+from agent_kit.hooks.safety_guard import evaluate_payload
+from agent_kit.hooks.session_start import build_session_injection
+from agent_kit.hooks.stop_curator import handle_stop
+from agent_kit.memory.curator import LearningCurator
+from agent_kit.memory.store import MemoryBudgetError, MemoryStore
+
+
+def test_three_tier_memory_bounds_fts5_and_rollback(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    ghome = tmp_path / "global_mem"
+    repo.mkdir()
+
+    store = MemoryStore(
+        repo,
+        project_id="analytics-core",
+        global_home=ghome,
+        user_max_chars=350,
+        project_max_chars=500,
+    )
+    store.ensure_initialized()
+
+    snap1 = store.append_bullet("user", "Luôn trả lời tóm tắt tiếng Việt ngắn gọn, súc tích.")
+    assert snap1 != "already_present"
+    assert "tiếng Việt ngắn gọn" in store.read_user_memory()
+
+    # Enforces strict Hermes-style character cap (prevents silent prompt bloat)
+    with raises(MemoryBudgetError):
+        store.append_bullet("user", "x" * 400)
+
+    # Rollback restores previous state cleanly
+    store.rollback(snap1)
+    assert "tiếng Việt ngắn gọn" not in store.read_user_memory()
+
+    # Episodic SQLite FTS5 search works at zero startup token cost
+    store.record_episode(
+        category="bugfix",
+        title="Windows UTF-8 sqlfluff fix",
+        content="Pass python -X utf8 -m sqlfluff to avoid cp1252 UnicodeDecodeError on Vietnamese comments.",
+        tags=["windows", "sqlfluff", "utf8"],
+    )
+    hits = store.search_episodes("sqlfluff cp1252")
+    assert len(hits) == 1
+    assert "UnicodeDecodeError" in hits[0].content
+
+
+def test_closed_loop_hook_learning_and_skill_synthesis(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    ghome = tmp_path / "global_mem"
+    repo.mkdir()
+    (repo / "agent-kit.yaml").write_text(
+        yaml.safe_dump({"schema_version": 1, "project": {"id": "p1", "name": "P1"}}),
+        encoding="utf-8",
+    )
+
+    # Simulate 2 recurring verify failure -> recovery cycles captured by PostToolUse
+    for _ in range(2):
+        handle_post_tool(
+            {
+                "cwd": str(repo),
+                "toolCall": {"name": "run_command", "args": {"CommandLine": "sqlfluff lint a.sql"}},
+                "error": "UnicodeDecodeError: cp1252",
+            },
+            global_home=ghome,
+        )
+        handle_post_tool(
+            {
+                "cwd": str(repo),
+                "toolCall": {"name": "run_command", "args": {"CommandLine": "python -X utf8 -m sqlfluff lint a.sql"}},
+            },
+            global_home=ghome,
+        )
+
+    # Stop hook mines user preference cue + recurring 2x verify recovery -> stages USER.md + SKILL.md!
+    stop_out = handle_stop(
+        {
+            "cwd": str(repo),
+            "terminationReason": "NO_TOOL_CALL",
+            "continuationActive": False,
+            "lastUserInput": "Từ giờ đừng bao giờ viết code mẫu dài trong file spec nhé.",
+        },
+        global_home=ghome,
+    )
+    assert stop_out == {"decision": "allow"}
+
+    store = MemoryStore(repo, project_id="p1", global_home=ghome)
+    curator = LearningCurator(store)
+    pending = curator.pending_proposals()
+    kinds = {p["kind"] for p in pending}
+    assert "user_memory" in kinds
+    assert "skill" in kinds
+
+    # Approving installs the synthesized SKILL.md into `.agents/skills/` and updates USER.md
+    approved = curator.approve(approve_all=True)
+    assert len(approved) >= 2
+    installed_skills = list((repo / ".agents" / "skills").glob("*/SKILL.md"))
+    assert len(installed_skills) == 1
+    assert "name: fix-sqlfluff" in installed_skills[0].read_text(encoding="utf-8")
+
+    # SessionStart hook now injects the approved personalized context in strict Antigravity protojson format
+    inj = build_session_injection(repo, global_home=ghome)
+    assert "injectSteps" in inj
+    sys_msg = inj["injectSteps"][0]["systemMessage"]["systemMessage"]
+    assert "đừng bao giờ viết code mẫu dài" in sys_msg
+
+
+def test_pretooluse_safety_firewall_blocks_git_and_protected_paths(tmp_path: Path) -> None:
+    protected_repo = tmp_path / "readonly_ref_repo"
+    protected_repo.mkdir()
+    work_repo = tmp_path / "work_repo"
+    work_repo.mkdir()
+    (work_repo / "agent-kit.yaml").write_text(
+        yaml.safe_dump(
+            {
+                "schema_version": 1,
+                "project": {"id": "work", "name": "Work"},
+                "safety": {"protected_read_only_paths": [str(protected_repo)]},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    for forbidden_cmd in [
+        "git push origin main",
+        "git -C . push --force",
+        "git.exe -C. push",
+        'powershell -c "git push origin main"',
+        "git reset --hard HEAD~1",
+        "git commit --amend -m 'oops'",
+        "Remove-Item -Path ./src -Recurse -Force",
+        "ri ./src -r",
+        "rd/s/q build",
+        "rm -rf ./build",
+    ]:
+        err = evaluate_payload(
+            {
+                "cwd": str(work_repo),
+                "toolCall": {"name": "run_command", "args": {"CommandLine": forbidden_cmd}},
+            },
+            "antigravity",
+        )
+        assert err is not None, f"Expected deny for: {forbidden_cmd}"
+
+    # Safe commands are allowed
+    assert (
+        evaluate_payload(
+            {
+                "cwd": str(work_repo),
+                "toolCall": {"name": "run_command", "args": {"CommandLine": "git status --short"}},
+            },
+            "antigravity",
+        )
+        is None
+    )
+
+    # Writing to a protected read-only reference repository is strictly blocked
+    prot_err = evaluate_payload(
+        {
+            "cwd": str(work_repo),
+            "toolCall": {
+                "name": "write_file",
+                "args": {"Path": str(protected_repo / "touch.txt")},
+            },
+        },
+        "antigravity",
+    )
+    assert prot_err is not None and "protected read-only path" in prot_err

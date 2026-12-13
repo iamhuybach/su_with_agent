@@ -1,0 +1,13 @@
+{
+  "name": "ak-mission-control",
+  "displayName": "Agent Kit Mission Control UI",
+  "version": "1.0.0",
+  "description": "Interactive Antigravity Side-Pane & Sidebar MCP App visualizing the 3-Tier Multi-Agent Workflow DAG, Test/Review Gate Inspector, and Self-Learning Memory Hub.",
+  "author": "Agent Kit",
+  "repository": "https://github.com/iamhuybach/su_with_agent",
+  "suggestedPrompts": [
+    "Open Agent Kit Mission Control to inspect the live workflow DAG",
+    "Show active review gate findings and SHA-256 verification status",
+    "Open the self-learning memory hub in the side pane"
+  ]
+}
