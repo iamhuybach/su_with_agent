@@ -35,6 +35,7 @@ from agent_kit.install.installer import (
     vendor_self_contained,
 )
 from agent_kit.memory.curator import LearningCurator
+from agent_kit.memory.miner import mine_task_history
 from agent_kit.memory.store import MemoryBudgetError, MemoryStore
 from agent_kit.probes.connectors import run_probe_from_config
 from agent_kit.probes.sql_guard import SqlFirewallError
@@ -202,6 +203,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_lrej = lrn_sub.add_parser("reject", help="Reject a pending proposal")
     p_lrej.add_argument("proposal_id")
 
+    p_lmine = lrn_sub.add_parser("mine-history", help="Mine historical .ai/tasks reviews and decisions into FTS5 lessons")
+    p_lmine.add_argument("--tasks-dir", type=Path, default=None)
+    p_lmine.add_argument("--dry-run", action="store_true")
+
     p_mem = sub.add_parser("memory", help="Inspect, search, or rollback 3-tier memory")
     mem_sub = p_mem.add_subparsers(dest="mem_cmd", required=True)
     mem_sub.add_parser("show", help="Display current USER.md and PROJECT_MEMORY.md")
@@ -209,6 +214,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_msearch = mem_sub.add_parser("search", help="Search episodic FTS5 vault")
     p_msearch.add_argument("query")
     p_msearch.add_argument("--project-only", action="store_true")
+
+    p_mscoped = mem_sub.add_parser("scoped", help="Match path-scoped gotchas for given file paths")
+    p_mscoped.add_argument("--files", nargs="+", required=True)
 
     p_mroll = mem_sub.add_parser("rollback", help="Rollback memory files to snapshot")
     p_mroll.add_argument("--snapshot")
@@ -695,6 +703,28 @@ def main(argv: list[str] | None = None) -> int:
                 curator.reject(args.proposal_id)
                 print(f"Rejected {args.proposal_id}")
                 return 0
+            if args.learn_cmd == "mine-history":
+                rep = mine_task_history(
+                    store,
+                    tasks_root=args.tasks_dir,
+                    record_to_store=not args.dry_run,
+                )
+                print(
+                    json.dumps(
+                        {
+                            "tasks_scanned": rep.tasks_scanned,
+                            "reviews_scanned": rep.reviews_scanned,
+                            "findings_extracted": rep.findings_extracted,
+                            "decisions_extracted": rep.decisions_extracted,
+                            "lessons_recorded": rep.lessons_recorded,
+                            "severity_counts": rep.severity_counts,
+                            "cluster_counts": rep.cluster_counts,
+                        },
+                        indent=2,
+                        ensure_ascii=False,
+                    )
+                )
+                return 0
 
         if args.cmd == "memory":
             if args.mem_cmd == "show":
@@ -707,6 +737,13 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"[{h.episode_id}] ({h.project_id}/{h.category}) {h.title}: {h.content}")
                 if not hits:
                     print("No matching historical episodes.")
+                return 0
+            if args.mem_cmd == "scoped":
+                matches = store.match_scoped_memories(args.files)
+                for domain, body in matches:
+                    print(f"=== SCOPED: {domain} ===\n{body}\n")
+                if not matches:
+                    print("No matching scoped memories.")
                 return 0
             if args.mem_cmd == "rollback":
                 restored = store.rollback(args.snapshot)

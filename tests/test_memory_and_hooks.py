@@ -12,6 +12,7 @@ from agent_kit.hooks.safety_guard import evaluate_payload
 from agent_kit.hooks.session_start import build_session_injection
 from agent_kit.hooks.stop_curator import handle_stop
 from agent_kit.memory.curator import LearningCurator
+from agent_kit.memory.miner import mine_task_history
 from agent_kit.memory.store import MemoryBudgetError, MemoryStore
 
 
@@ -174,3 +175,76 @@ def test_pretooluse_safety_firewall_blocks_git_and_protected_paths(tmp_path: Pat
         "antigravity",
     )
     assert prot_err is not None and "protected read-only path" in prot_err
+
+
+def test_exit_code_capture_ttl_guards_scoped_memory_and_miner(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    ghome = tmp_path / "global_mem"
+    repo.mkdir()
+    (repo / "agent-kit.yaml").write_text(
+        yaml.safe_dump({"schema_version": 1, "project": {"id": "demo-proj", "name": "Demo"}}),
+        encoding="utf-8",
+    )
+
+    handle_post_tool(
+        {
+            "cwd": str(repo),
+            "toolCall": {"name": "run_command", "args": {"CommandLine": "python -m pytest -q"}},
+            "output": "Command exited with code 1\nFAILED tests/test_a.py::test_x - AssertionError: boom",
+        },
+        global_home=ghome,
+    )
+    handle_post_tool(
+        {
+            "cwd": str(repo),
+            "toolCall": {"name": "run_command", "args": {"CommandLine": "python -m pytest -q"}},
+            "output": "Command exited with code 0\n1 passed",
+        },
+        global_home=ghome,
+    )
+    obs_lines = (repo / ".ai" / "memory" / "observations.jsonl").read_text(encoding="utf-8").splitlines()
+    assert len(obs_lines) == 2
+    assert "verify_recovery" in obs_lines[1]
+    assert "AssertionError" in obs_lines[1]
+
+    store = MemoryStore(repo, project_id="demo-proj", global_home=ghome)
+    store.ephemeral_guards_path.parent.mkdir(parents=True, exist_ok=True)
+    store.ephemeral_guards_path.write_text(
+        yaml.safe_dump(
+            [
+                {"id": "g-active", "title": "Active freeze", "content": "Hold job", "expires_on": "2099-01-01"},
+                {"id": "g-old", "title": "Expired freeze", "content": "Old", "expires_on": "2020-01-01"},
+            ]
+        ),
+        encoding="utf-8",
+    )
+    active_guards = store.load_active_ephemeral_guards()
+    assert [g["id"] for g in active_guards] == ["g-active"]
+
+    inj = build_session_injection(repo, global_home=ghome)
+    sys_msg = inj["injectSteps"][0]["systemMessage"]["systemMessage"]
+    assert "Active freeze" in sys_msg
+    assert "Expired freeze" not in sys_msg
+
+    store.scoped_dir.mkdir(parents=True, exist_ok=True)
+    (store.scoped_dir / "db.md").write_text(
+        "---\ndomain: db\nglobs:\n  - 'sql/**/*.sql'\n---\n- Always add index on foreign lookup keys.\n",
+        encoding="utf-8",
+    )
+    matched = store.match_scoped_memories(["sql/serving.sql"])
+    assert len(matched) == 1 and matched[0][0] == "db"
+    assert store.match_scoped_memories(["README.md"]) == []
+
+    tdir = repo / ".ai" / "tasks" / "20261201-sample-task" / "reviews"
+    tdir.mkdir(parents=True)
+    (tdir / "review.json").write_text(
+        '{"findings": [{"severity": "P1", "title": "Missing index on lookup key in serving table", "recommendation": "Add btree index"}]}',
+        encoding="utf-8",
+    )
+    (tdir.parent / "decision.md").write_text("- D-01: Keep primary key deterministic.\n", encoding="utf-8")
+    rep = mine_task_history(store)
+    assert rep.tasks_scanned == 1
+    assert rep.lessons_recorded == 1
+    assert rep.decisions_extracted == 1
+    hits = store.search_episodes("Missing index lookup")
+    assert len(hits) >= 1

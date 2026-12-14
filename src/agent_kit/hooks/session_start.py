@@ -52,6 +52,14 @@ def build_session_injection(cwd: Path, global_home: Path | None = None) -> dict[
     if proj_mem and proj_mem != DEFAULT_PROJECT_HEADER.strip():
         sections.append(f"[Project Memory: {project_id}]\n{proj_mem}")
 
+    active_guards = store.load_active_ephemeral_guards()
+    if active_guards:
+        guard_lines = [
+            f"- [{g.get('id', 'guard')}] {g.get('title', '')}: {g.get('content', '')}".strip()
+            for g in active_guards[:5]
+        ]
+        sections.append("[Active Ephemeral Guards]\n" + "\n".join(guard_lines))
+
     # Check active unfinished tasks
     tasks_dir = cwd / ".ai" / "tasks"
     if tasks_dir.is_dir():

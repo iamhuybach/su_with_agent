@@ -199,6 +199,8 @@ CORE_DEFAULTS: dict[str, Any] = {
     "memory": {
         "user_max_chars": 1500,
         "project_max_chars": 2500,
+        "scoped_max_chars": 1500,
+        "proposal_ttl_days": 14,
         "require_approval": True,
         "skill_synthesis_min_occurrences": 2,
     },
@@ -308,6 +310,16 @@ PACK_OVERLAYS: dict[str, dict[str, Any]] = {
                 "signals": ["security_sensitive", "api_contract_change"],
                 "always_on_tier2": False,
             },
+        },
+        "verify": {
+            "lanes": {
+                "java_maven": {
+                    "enabled": False,
+                    "kind": "command",
+                    "globs": ["**/*.java", "**/pom.xml"],
+                    "command": ["{mvnw}", "-q", "-B", "test"],
+                },
+            }
         },
     },
 }

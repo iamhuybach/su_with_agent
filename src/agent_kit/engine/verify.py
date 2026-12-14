@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ast
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -232,15 +233,19 @@ def run_verify(
             ok, msg = _run_builtin_secrets(config.repo_root, matched)
         elif kind == "command":
             raw_cmd: list[str] = list(spec.get("command", []))
+            cwd = config.repo_root / spec["cwd"] if spec.get("cwd") else config.repo_root
+            mvnw_name = "mvnw.cmd" if os.name == "nt" else "mvnw"
             built_cmd: list[str] = []
             for token in raw_cmd:
                 if token == "{python}":
                     built_cmd.append(sys.executable)
+                elif token == "{mvnw}":
+                    local_mvnw = cwd / mvnw_name
+                    built_cmd.append(str(local_mvnw) if local_mvnw.is_file() else "mvn")
                 elif token == "{files}":
                     built_cmd.extend(matched)
                 else:
                     built_cmd.append(token)
-            cwd = config.repo_root / spec["cwd"] if spec.get("cwd") else config.repo_root
             if not built_cmd:
                 ok = False
                 msg = "empty command configured for lane"

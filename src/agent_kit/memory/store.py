@@ -23,6 +23,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import yaml
+
+from agent_kit.engine.classifier import matches_any_glob
+
 
 class MemoryBudgetError(ValueError):
     """Raised when a memory write exceeds the strict character budget."""
@@ -83,6 +87,9 @@ class MemoryStore:
         self.project_md_path = self.project_mem_dir / "PROJECT_MEMORY.md"
         self.snapshots_dir = self.project_mem_dir / "snapshots"
         self.ledger_path = self.project_mem_dir / "ledger.jsonl"
+        self.lessons_path = self.project_mem_dir / "lessons.jsonl"
+        self.ephemeral_guards_path = self.project_mem_dir / "ephemeral_guards.yaml"
+        self.scoped_dir = self.project_mem_dir / "scoped"
 
     def _activate_sandbox_fallback_home(self) -> None:
         fallback = self.repo_root / ".ai" / "memory" / "operator_local"
@@ -285,6 +292,132 @@ class MemoryStore:
         with self.ledger_path.open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(ledger_entry, ensure_ascii=False) + "\n")
         return ep_id
+
+    def record_structured_lesson(
+        self,
+        *,
+        pattern_key: str,
+        domain: str,
+        severity: str,
+        symptom: str,
+        root_cause: str,
+        fix_pattern: str,
+        files_glob: list[str] | None = None,
+        source_task: str = "",
+        recurrence_count: int = 1,
+    ) -> str:
+        self.ensure_initialized()
+        now = dt.datetime.now(dt.timezone.utc).isoformat()
+        raw_key = f"{self.project_id}:lesson:{pattern_key}:{source_task}:{symptom[:80]}"
+        lesson_id = "les-" + hashlib.sha256(raw_key.encode("utf-8")).hexdigest()[:12]
+        entry: dict[str, Any] = {
+            "lesson_id": lesson_id,
+            "project_id": self.project_id,
+            "pattern_key": pattern_key,
+            "domain": domain,
+            "severity": severity.upper(),
+            "symptom": symptom.strip(),
+            "root_cause": root_cause.strip(),
+            "fix_pattern": fix_pattern.strip(),
+            "files_glob": list(files_glob or []),
+            "source_task": source_task,
+            "recurrence_count": int(recurrence_count),
+            "created_at": now,
+        }
+        existing_ids: set[str] = set()
+        if self.lessons_path.is_file():
+            for line in self.lessons_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+                if not line.strip():
+                    continue
+                try:
+                    existing_ids.add(str(json.loads(line).get("lesson_id", "")))
+                except json.JSONDecodeError:
+                    continue
+        if lesson_id not in existing_ids:
+            with self.lessons_path.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        content = f"[{severity.upper()}][{domain}] {symptom.strip()} -> Fix: {fix_pattern.strip()}"
+        if root_cause.strip():
+            content += f" (Cause: {root_cause.strip()})"
+        self.record_episode(
+            category="structured_lesson",
+            title=f"{pattern_key} ({source_task or domain})",
+            content=content,
+            tags=[domain, severity.lower(), pattern_key],
+        )
+        return lesson_id
+
+    def load_active_ephemeral_guards(
+        self,
+        *,
+        today: dt.date | None = None,
+        done_task_ids: set[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        if not self.ephemeral_guards_path.is_file():
+            return []
+        try:
+            loaded = yaml.safe_load(self.ephemeral_guards_path.read_text(encoding="utf-8")) or []
+        except yaml.YAMLError:
+            return []
+        if not isinstance(loaded, list):
+            return []
+        ref_day = today or dt.date.today()
+        done_set = set(done_task_ids or set())
+        tasks_dir = self.repo_root / ".ai" / "tasks"
+        active: list[dict[str, Any]] = []
+        for item in loaded:
+            if not isinstance(item, dict):
+                continue
+            exp_raw = str(item.get("expires_on") or "").strip()
+            if exp_raw:
+                try:
+                    if dt.date.fromisoformat(exp_raw) < ref_day:
+                        continue
+                except ValueError:
+                    pass
+            dep_task = str(item.get("expires_when_task_done") or "").strip()
+            if dep_task:
+                if dep_task in done_set:
+                    continue
+                tfile = tasks_dir / dep_task / "task.yaml"
+                if tfile.is_file():
+                    try:
+                        tdata = yaml.safe_load(tfile.read_text(encoding="utf-8")) or {}
+                        if tdata.get("task", {}).get("status") == "done":
+                            continue
+                    except Exception:
+                        pass
+            active.append(item)
+        return active
+
+    def match_scoped_memories(
+        self,
+        files: list[str],
+        *,
+        max_chars_per_scope: int = 1500,
+    ) -> list[tuple[str, str]]:
+        if not self.scoped_dir.is_dir() or not files:
+            return []
+        matched: list[tuple[str, str]] = []
+        for md_path in sorted(self.scoped_dir.glob("*.md")):
+            raw = md_path.read_text(encoding="utf-8", errors="ignore")
+            globs: list[str] = []
+            domain = md_path.stem
+            body = raw
+            if raw.startswith("---"):
+                parts = raw.split("---", 2)
+                if len(parts) == 3:
+                    try:
+                        meta = yaml.safe_load(parts[1]) or {}
+                    except yaml.YAMLError:
+                        meta = {}
+                    if isinstance(meta, dict):
+                        globs = [str(g) for g in (meta.get("globs") or []) if str(g).strip()]
+                        domain = str(meta.get("domain") or domain)
+                    body = parts[2].strip()
+            if globs and any(matches_any_glob(f, globs) for f in files):
+                matched.append((domain, body[:max_chars_per_scope]))
+        return matched
 
     def search_episodes(
         self,
