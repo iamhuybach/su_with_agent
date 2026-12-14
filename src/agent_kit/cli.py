@@ -76,6 +76,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_link.add_argument("--dry-run", action="store_true")
     p_link.add_argument("--force", action="store_true")
     p_link.add_argument("--no-claude-shim", action="store_true")
+    p_link.add_argument(
+        "--local-source",
+        action="store_true",
+        help="Point .agents/plugins.json to this machine's local kit plugins/ checkout instead of portable ~/.gemini/config/plugins",
+    )
 
     p_vendor = sub.add_parser("vendor", help="Vendor self-contained plugins & runtime into target repo")
     p_vendor.add_argument("--dry-run", action="store_true")
@@ -237,6 +242,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.cmd == "link":
             rep = link_shared_plugins(
                 repo,
+                use_local_source=args.local_source,
                 include_claude_shim=not args.no_claude_shim,
                 dry_run=args.dry_run,
                 force=args.force,

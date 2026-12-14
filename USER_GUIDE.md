@@ -19,16 +19,33 @@ Lệnh `ak install-global` sẽ cài 4 Native Plugins vào `~/.gemini/config/plu
 - `ak-pack-backend-jvm`: Luật, Specialist Reviewers và Skills cho Java / Spring Boot / JPA / PostgreSQL / REST & OpenAPI.
 
 ### 1.2. Áp dụng vào bất kỳ dự án Data Engineering / Backend nào
-- **Chế độ 1 — Shared Plugins (Khuyến nghị mặc định, giữ repo cực sạch):**
+- **Chế độ 1 — Shared Plugins Portable (Khuyến nghị mặc định, giữ repo cực sạch & chạy đa máy):**
   ```powershell
   ak --repo "D:\Path\To\Project" init --id my-platform --name "My Data & API Platform" --packs ak-pack-data-eng ak-pack-backend-jvm
   ak --repo "D:\Path\To\Project" link
   ak --repo "D:\Path\To\Project" doctor
   ```
+  Mặc định, `ak link` ghi `"path": "~/.gemini/config/plugins"` vào `.agents/plugins.json` và dùng đường dẫn tương đối `.agents/postgres-mcp-overrides.txt` trong `.agents/mcp_config.json` (nếu dự án có file overrides này). Nhờ vậy **không có đường dẫn tuyệt đối theo ổ đĩa (`C:/`, `D:/`) bị commit lên Git**.
+  *(Nếu bạn đang sửa code plugin trong `su_with_agent` và muốn trỏ thẳng vào checkout local để test nóng, dùng `ak link --local-source --force` nhưng không commit path local này.)*
 - **Chế độ 2 — Self-Contained Vendoring (Khi cần đóng gói đẩy lên Git cho đồng đội chưa cài Kit):**
   ```powershell
   ak --repo "D:\Path\To\Project" vendor
   ```
+
+### 1.3. Sử dụng cùng một Repo dự án trên nhiều máy khác nhau (Multi-Machine Setup)
+Khi chuyển sang máy mới (Windows, macOS hoặc Linux, dù để repo ở ổ `C:\`, `D:\git\`, hay bất kỳ thư mục nào), bạn chỉ cần cài Agent Kit **một lần duy nhất** trên máy đó:
+```powershell
+git clone <url-repo-su_with_agent>
+cd su_with_agent
+python -m pip install -e .
+ak install-global
+```
+Sau đó mở repo dự án (đã được `ak link` từ trước) và kiểm tra:
+```powershell
+ak --repo "D:\Path\To\Project" doctor
+```
+- **Không cần** sửa `.agents/plugins.json`, `.agents/mcp_config.json` hay chạy lại `ak link` — không phát sinh `git diff` hay conflict giữa các máy.
+- Khi `su_with_agent` có bản cập nhật mới, trên mỗi máy chỉ cần `git pull` trong `su_with_agent` rồi chạy lại `ak install-global`.
 
 ---
 

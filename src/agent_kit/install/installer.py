@@ -289,6 +289,9 @@ def _apply_plan(
     return InstallReport(mode=mode, dry_run=dry_run, writes=tuple(full_plan))
 
 
+DEFAULT_GLOBAL_PLUGINS_ENTRY = "~/.gemini/config/plugins"
+
+
 def _format_plugins_entry_path(src_plugins: Path) -> str:
     """Format `plugins.json` entry path safely across Windows drives (`D:/...`), `~/...`, and POSIX (`/…`)."""
     home = Path.home().resolve()
@@ -307,21 +310,32 @@ def link_shared_plugins(
     target_root: Path,
     *,
     plugins_source_dir: Path | None = None,
+    use_local_source: bool = False,
     include_claude_shim: bool = True,
     dry_run: bool = False,
     force: bool = False,
 ) -> InstallReport:
-    """Mode 1 (Shared Plugins): Keep target repo ultra-clean with `.agents/plugins.json` pointing to shared kit."""
+    """Mode 1 (Shared Plugins): Keep target repo ultra-clean with portable `.agents/plugins.json`.
+
+    By default emits `"~/.gemini/config/plugins"` (populated via `ak install-global`) so target
+    repositories stay 100% portable across machines and OSes with zero hardcoded drive paths.
+    Pass `use_local_source=True` or `plugins_source_dir=...` to point directly at a local checkout.
+    """
     target_root = target_root.resolve()
     cfg = load_config(target_root)
-    src_plugins = (plugins_source_dir or plugins_root_dir()).resolve()
+    if plugins_source_dir is not None:
+        plugins_entry_path = _format_plugins_entry_path(plugins_source_dir.resolve())
+    elif use_local_source:
+        plugins_entry_path = _format_plugins_entry_path(plugins_root_dir().resolve())
+    else:
+        plugins_entry_path = DEFAULT_GLOBAL_PLUGINS_ENTRY
     enabled_packs: list[str] = list(cfg.data["packs"]["enabled"])
     lock_hashes = _load_lock_hashes(target_root)
 
     plugins_manifest = {
         "entries": [
             {
-                "path": _format_plugins_entry_path(src_plugins),
+                "path": plugins_entry_path,
                 "include_only": enabled_packs,
             }
         ]
@@ -347,11 +361,21 @@ def link_shared_plugins(
     pg_mcp = cfg.data.get("mcp", {}).get("postgres_readonly", {})
     if pg_mcp.get("enabled"):
         dsn_env = pg_mcp.get("dsn_env", "AK_POSTGRES_READONLY_URL")
+        mcp_args = ["--from", "postgres-mcp==0.3.0", "postgres-mcp", "--access-mode=restricted"]
+        overrides_rel = ".agents/postgres-mcp-overrides.txt"
+        if (target_root / overrides_rel).is_file():
+            mcp_args = [
+                "--with",
+                "mcp==1.30.0",
+                "--overrides",
+                overrides_rel,
+                *mcp_args,
+            ]
         mcp_doc = {
             "mcpServers": {
                 f"{cfg.data['project']['id']}-postgres-readonly": {
                     "command": "uvx",
-                    "args": ["--from", "postgres-mcp==0.3.0", "postgres-mcp", "--access-mode=restricted"],
+                    "args": mcp_args,
                     "env": {"DATABASE_URI": f"${{{dsn_env}}}"},
                 }
             }
@@ -610,14 +634,16 @@ def run_doctor(repo_root: Path, global_home: Path | None = None) -> tuple[bool, 
                 )
                 if not epath.is_dir():
                     ok = False
-                    messages.append(f"[FAIL] `.agents/plugins.json` path missing on disk: {epath}")
+                    hint = " (run `ak install-global` on this machine)" if raw_p == DEFAULT_GLOBAL_PLUGINS_ENTRY else ""
+                    messages.append(f"[FAIL] `.agents/plugins.json` path missing on disk: {epath}{hint}")
                 else:
                     missing_packs = [
                         pk for pk in enabled_packs if not (epath / pk / "plugin.json").is_file()
                     ]
                     if missing_packs:
                         ok = False
-                        messages.append(f"[FAIL] Missing plugin manifests under {epath}: {missing_packs}")
+                        hint = " (run `ak install-global` to sync plugins)" if raw_p == DEFAULT_GLOBAL_PLUGINS_ENTRY else ""
+                        messages.append(f"[FAIL] Missing plugin manifests under {epath}: {missing_packs}{hint}")
                     else:
                         messages.append(f"[PASS] Shared plugins verified at `{epath}`")
         except Exception as exc:

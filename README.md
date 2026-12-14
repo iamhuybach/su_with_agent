@@ -29,13 +29,16 @@ A zero-bloat, self-learning AI engineering harness built natively for **Google A
 
 ## Quickstart
 
-### 1. Install `agent-kit` (Editable Dev Mode)
+### 1. Install `agent-kit` & Sync Global Plugins (Once per Machine)
 
 ```powershell
 python -m pip install -e ".[dev]"
+ak install-global
 ```
 
-### 2. Adopt in Any Project (Shared Plugins Mode — Recommended)
+`ak install-global` copies the 4 shipped plugins (`ak-core`, `ak-mission-control`, `ak-pack-data-eng`, `ak-pack-backend-jvm`) into `~/.gemini/config/plugins/`.
+
+### 2. Adopt in Any Project (Portable Shared Plugins Mode — Recommended)
 
 ```powershell
 ak --repo "D:\Path\To\YourProject" init --id my-data-platform --name "My Data Platform" --packs ak-pack-data-eng ak-pack-backend-jvm
@@ -43,7 +46,11 @@ ak --repo "D:\Path\To\YourProject" link
 ak --repo "D:\Path\To\YourProject" doctor
 ```
 
-*(Optional: run `ak --repo "D:\Path\To\YourProject" vendor` anytime to export a self-contained bundle for teammates.)*
+By default, `ak link` writes `"path": "~/.gemini/config/plugins"` in `.agents/plugins.json` and uses relative paths (e.g. `.agents/postgres-mcp-overrides.txt`) in `.agents/mcp_config.json`. No machine-specific drive paths (`C:/`, `D:/`) are committed to Git.
+
+- **Using the same repo on another machine**: clone `su_with_agent`, run `python -m pip install -e .` + `ak install-global`, then clone your project repo and run `ak doctor` — zero edits to `.agents/plugins.json` or `.agents/mcp_config.json` needed.
+- **Developing plugins locally**: pass `ak link --local-source --force` if you want `.agents/plugins.json` to point directly at your local `su_with_agent/plugins/` checkout (do not commit the machine-specific path).
+- **Teammates without `su_with_agent`**: run `ak --repo "D:\Path\To\YourProject" vendor` anytime to export a self-contained bundle into the project repo.
 
 ### 3. Daily Commands (`ak`)
 

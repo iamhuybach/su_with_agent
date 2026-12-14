@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 from agent_kit.install.installer import (
+    DEFAULT_GLOBAL_PLUGINS_ENTRY,
     InstallError,
     init_project,
     kit_repo_root,
@@ -63,7 +64,7 @@ def test_shipped_plugins_conform_to_antigravity_spec() -> None:
 
 
 def test_shared_link_and_vendored_install_modes(tmp_path: Path) -> None:
-    # Mode 1: Shared Plugins link
+    # Mode 1: Shared Plugins link (portable default `~/.gemini/config/plugins` + relative MCP overrides)
     shared_repo = tmp_path / "shared_project"
     init_project(
         shared_repo,
@@ -71,12 +72,33 @@ def test_shared_link_and_vendored_install_modes(tmp_path: Path) -> None:
         project_name="Data Hub",
         packs=["ak-pack-data-eng"],
     )
+    cfg_file = shared_repo / "agent-kit.yaml"
+    cfg_file.write_text(
+        cfg_file.read_text(encoding="utf-8")
+        + "\nmcp:\n  postgres_readonly:\n    enabled: true\n    dsn_env: TEST_PG_URL\n",
+        encoding="utf-8",
+    )
+    overrides_file = shared_repo / ".agents" / "postgres-mcp-overrides.txt"
+    overrides_file.parent.mkdir(parents=True, exist_ok=True)
+    overrides_file.write_text("pglast==8.7\n", encoding="utf-8")
+
     rep1 = link_shared_plugins(shared_repo)
     assert any(w.rel_path == ".agents/plugins.json" and w.action == "create" for w in rep1.writes)
+    plugins_doc = json.loads((shared_repo / ".agents" / "plugins.json").read_text(encoding="utf-8"))
+    assert plugins_doc["entries"][0]["path"] == DEFAULT_GLOBAL_PLUGINS_ENTRY
+
+    mcp_doc = json.loads((shared_repo / ".agents" / "mcp_config.json").read_text(encoding="utf-8"))
+    pg_args = mcp_doc["mcpServers"]["data-hub-postgres-readonly"]["args"]
+    assert "--overrides" in pg_args
+    assert ".agents/postgres-mcp-overrides.txt" in pg_args
+
     # Second run is 100% idempotent
     rep2 = link_shared_plugins(shared_repo)
     assert all(w.action == "unchanged" for w in rep2.writes)
 
+    # Local-source mode resolves directly to the kit checkout and passes doctor without requiring global install
+    rep_local = link_shared_plugins(shared_repo, use_local_source=True, force=True)
+    assert any(w.rel_path == ".agents/plugins.json" and w.action == "update" for w in rep_local.writes)
     ok, msgs = run_doctor(shared_repo, global_home=tmp_path / "ghome")
     assert ok, msgs
 
