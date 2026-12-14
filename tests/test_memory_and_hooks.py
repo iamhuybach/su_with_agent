@@ -6,6 +6,8 @@ from pathlib import Path
 
 import yaml
 
+from agent_kit.engine.task_store import render_context_pack
+from agent_kit.engine.worktree import parse_worktree_porcelain
 from agent_kit.hooks.post_tool_capture import handle_post_tool
 from tests._compat import raises
 from agent_kit.hooks.safety_guard import evaluate_payload
@@ -248,3 +250,74 @@ def test_exit_code_capture_ttl_guards_scoped_memory_and_miner(tmp_path: Path) ->
     assert rep.decisions_extracted == 1
     hits = store.search_episodes("Missing index lookup")
     assert len(hits) >= 1
+
+
+def test_per_file_proposals_harvest_pre_task_recall_metrics_and_worktree(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    ghome = tmp_path / "global_mem"
+    repo.mkdir()
+    store = MemoryStore(repo, project_id="demo-proj", global_home=ghome)
+    curator = LearningCurator(store)
+
+    p1 = curator.stage_proposal(
+        kind="project_memory",
+        title="Guard A",
+        content="Use null-safe MERGE equality.",
+        trigger="harvest",
+    )
+    assert (repo / ".ai" / "memory" / "proposals" / f"{p1['id']}.yaml").is_file()
+
+    # Backdate proposal to verify TTL pruning archives into FTS5
+    pfile = repo / ".ai" / "memory" / "proposals" / f"{p1['id']}.yaml"
+    pdata = yaml.safe_load(pfile.read_text(encoding="utf-8"))
+    pdata["created_at"] = "2020-01-01T00:00:00+00:00"
+    pfile.write_text(yaml.safe_dump(pdata), encoding="utf-8")
+    pruned = curator.prune_expired_proposals(ttl_days=14)
+    assert pruned == [p1["id"]]
+    assert curator.pending_proposals() == []
+
+    store.scoped_dir.mkdir(parents=True, exist_ok=True)
+    (store.scoped_dir / "sql.md").write_text(
+        "---\ndomain: sql\nglobs:\n  - 'sql/**/*.sql'\n---\n- Add leading lookup key index.\n",
+        encoding="utf-8",
+    )
+    tdir = repo / ".ai" / "tasks" / "20261214-demo"
+    tdir.mkdir(parents=True)
+    state = {
+        "task": {"id": "20261214-demo", "title": "Fix serving SQL index", "tier_label": "Tier 1", "status": "ready_to_commit"},
+        "classification": {"risk_level": "medium"},
+        "scope": {"files": ["sql/serving.sql"]},
+        "gates": {"local_verify": "pass", "specialist_review": "pass"},
+        "decisions": [{"id": "D-01", "topic": "Index", "decision": "Index lookup key", "approved_by": "user"}],
+        "findings": [
+            {
+                "id": "SQL-01",
+                "severity": "P1",
+                "source": "parallel_specialists",
+                "file": "sql/serving.sql",
+                "summary": "Missing primary index on lookup key causes full table scan",
+                "disposition": "fixed",
+                "note": "Added btree index on lookup key",
+            }
+        ],
+        "summary": {"next_action": "Commit"},
+    }
+    hres = curator.harvest_task_lessons(tdir, state)
+    assert hres["lessons_recorded"] == 1
+    assert len(hres["proposals_staged"]) == 1
+
+    ctx = render_context_pack(tdir, state, store=store)
+    assert "Scoped Domain Gotchas (Auto-Recalled)" in ctx
+    assert "Add leading lookup key index" in ctx
+    assert "Historical Sharp Edges (FTS5 Auto-Recalled)" in ctx
+
+    metrics = curator.compute_learning_metrics()
+    assert metrics["total_lessons"] == 1
+    assert metrics["p0_p1_lessons"] == 1
+    assert metrics["scoped_memory_files"] == 1
+
+    wts = parse_worktree_porcelain(
+        "worktree /repo\nHEAD abcdef1234567890\nbranch refs/heads/main\n\n"
+        "worktree /repo-wt-a\nHEAD 1111222233334444\nbranch refs/heads/task/a\n"
+    )
+    assert len(wts) == 2 and wts[1].branch == "task/a"

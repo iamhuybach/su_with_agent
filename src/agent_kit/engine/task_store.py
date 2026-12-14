@@ -395,17 +395,24 @@ def resolve_finding(
     raise TaskError(f"Finding {finding_id!r} not found.")
 
 
-def render_context_pack(tdir: Path, state: dict[str, Any], max_lines: int = 120) -> str:
+def render_context_pack(
+    tdir: Path,
+    state: dict[str, Any],
+    max_lines: int = 120,
+    *,
+    store: Any | None = None,
+) -> str:
     """Render an ultra-compact English context digest for LLM consumption (<800 tokens)."""
     task = state["task"]
     gates = state["gates"]
     blocking = open_blocking_findings(state)
+    scope_files = list(state["scope"]["files"])
     lines = [
         f"# Task Context: {task['id']} ({task['tier_label']})",
         f"- Title: {task['title']}",
         f"- Status: `{task['status']}` | Risk: `{state['classification']['risk_level']}`",
         "- Gates: " + ", ".join(f"{k}={v}" for k, v in gates.items() if v != "not_required"),
-        f"- Scope files ({len(state['scope']['files'])}): " + ", ".join(state["scope"]["files"][:12]),
+        f"- Scope files ({len(scope_files)}): " + ", ".join(scope_files[:12]),
     ]
     spec_path = tdir / "spec.md"
     if spec_path.is_file():
@@ -420,6 +427,24 @@ def render_context_pack(tdir: Path, state: dict[str, Any], max_lines: int = 120)
             lines.append(
                 f"- [{item['id']}] ({item['severity']}, {item.get('file', 'repo')}): {item['summary']}"
             )
+    if store is not None:
+        scoped_hits = store.match_scoped_memories(scope_files, max_chars_per_scope=700)
+        if scoped_hits:
+            lines.append("## Scoped Domain Gotchas (Auto-Recalled)")
+            for domain, body in scoped_hits[:2]:
+                lines.append(f"### {domain}")
+                lines.extend(body.splitlines()[:6])
+        query_tokens = [Path(f).stem for f in scope_files[:4]] + str(task.get("title", "")).split()[:4]
+        query = " ".join(tok for tok in query_tokens if len(tok) >= 3)
+        if query:
+            try:
+                ep_hits = store.search_episodes(query, project_only=True, limit=3)
+            except Exception:
+                ep_hits = []
+            if ep_hits:
+                lines.append("## Historical Sharp Edges (FTS5 Auto-Recalled)")
+                for hit in ep_hits:
+                    lines.append(f"- [{hit.category}] {hit.title}: {hit.content[:180]}")
     summary = state.get("summary", {})
     if summary.get("next_action"):
         lines.append(f"## Next Action\n- {summary['next_action']}")

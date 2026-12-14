@@ -26,6 +26,7 @@ from agent_kit.engine.task_store import (
     save_task,
 )
 from agent_kit.engine.verify import run_verify
+from agent_kit.engine.worktree import WorktreeError, create_worktree, list_worktrees, remove_worktree
 from agent_kit.install.installer import (
     InstallError,
     init_project,
@@ -207,6 +208,23 @@ def build_parser() -> argparse.ArgumentParser:
     p_lmine.add_argument("--tasks-dir", type=Path, default=None)
     p_lmine.add_argument("--dry-run", action="store_true")
 
+    p_lharv = lrn_sub.add_parser("harvest", help="Harvest lessons and proposals from a task directory")
+    p_lharv.add_argument("task_id")
+
+    lrn_sub.add_parser("metrics", help="Print closed-loop learning metrics")
+
+    p_lprune = lrn_sub.add_parser("prune-stale", help="Archive pending proposals older than TTL days")
+    p_lprune.add_argument("--ttl-days", type=int, default=None)
+
+    p_wt = sub.add_parser("worktree", help="Manage isolated git worktrees for parallel tasks")
+    wt_sub = p_wt.add_subparsers(dest="wt_cmd", required=True)
+    wt_sub.add_parser("list", help="List active git worktrees")
+    p_wt_start = wt_sub.add_parser("start", help="Create an isolated sibling worktree for a task")
+    p_wt_start.add_argument("slug")
+    p_wt_start.add_argument("--base", default="HEAD")
+    p_wt_rm = wt_sub.add_parser("remove", help="Safely remove a clean task worktree")
+    p_wt_rm.add_argument("slug")
+
     p_mem = sub.add_parser("memory", help="Inspect, search, or rollback 3-tier memory")
     mem_sub = p_mem.add_subparsers(dest="mem_cmd", required=True)
     mem_sub.add_parser("show", help="Display current USER.md and PROJECT_MEMORY.md")
@@ -385,11 +403,13 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.cmd == "context":
             tdir, state = load_task(repo, args.task_id)
-            print(render_context_pack(tdir, state))
+            print(render_context_pack(tdir, state, store=store))
             return 0
 
         if args.cmd == "closeout":
-            _, state = load_task(repo, args.task_id)
+            tdir, state = load_task(repo, args.task_id)
+            if state.get("task", {}).get("status") in {"ready_to_commit", "done"} or state.get("findings"):
+                curator.harvest_task_lessons(tdir, state)
             print(
                 render_closeout(
                     cfg,
@@ -506,7 +526,7 @@ def main(argv: list[str] | None = None) -> int:
                     raise TaskError("Cannot run `ak gate spec` while `gates.evidence` is unmet.")
                 t0 = time.perf_counter()
                 tier = int(state["task"]["tier"])
-                prompt = render_context_pack(tdir, state)
+                prompt = render_context_pack(tdir, state, store=store)
                 sres = run_spec_gate(cfg, tier=max(1, tier), prompt=prompt)
                 dur_ms = int((time.perf_counter() - t0) * 1000)
                 (tdir / "spec.md").write_text(sres.spec_markdown, encoding="utf-8")
@@ -600,7 +620,7 @@ def main(argv: list[str] | None = None) -> int:
                     raise TaskError("Scoped files changed since last `ak verify`; re-run `ak verify --task <id>` first.")
 
                 t0 = time.perf_counter()
-                prompt = render_context_pack(tdir, state)
+                prompt = render_context_pack(tdir, state, store=store)
                 rres = run_adversarial_risk_gate(
                     cfg, prompt=prompt, scoped_files=state["scope"]["files"]
                 )
@@ -677,6 +697,8 @@ def main(argv: list[str] | None = None) -> int:
                     approved_by="user",
                 )
                 save_task(tdir, state)
+                if args.verdict == "pass":
+                    curator.harvest_task_lessons(tdir, state)
                 emit_event(repo, event_type="runtime_gate", task_id=args.task_id, status=args.verdict)
                 print(f"[RUNTIME {args.verdict.upper()}] -> {state['task']['status']}")
                 return 0
@@ -725,6 +747,33 @@ def main(argv: list[str] | None = None) -> int:
                     )
                 )
                 return 0
+            if args.learn_cmd == "harvest":
+                tdir, state = load_task(repo, args.task_id)
+                res = curator.harvest_task_lessons(tdir, state)
+                print(json.dumps(res, indent=2, ensure_ascii=False))
+                return 0
+            if args.learn_cmd == "metrics":
+                print(json.dumps(curator.compute_learning_metrics(), indent=2, ensure_ascii=False))
+                return 0
+            if args.learn_cmd == "prune-stale":
+                ttl = args.ttl_days if args.ttl_days is not None else int(mem_cfg.get("proposal_ttl_days", 14))
+                archived = curator.prune_expired_proposals(ttl_days=ttl)
+                print(json.dumps({"archived_ids": archived, "ttl_days": ttl}, indent=2))
+                return 0
+
+        if args.cmd == "worktree":
+            if args.wt_cmd == "list":
+                for wt in list_worktrees(repo):
+                    print(f"- {wt.branch:30s} {wt.head} {wt.path}")
+                return 0
+            if args.wt_cmd == "start":
+                path = create_worktree(repo, args.slug, base_ref=args.base)
+                print(f"Created worktree: {path}")
+                return 0
+            if args.wt_cmd == "remove":
+                path = remove_worktree(repo, args.slug)
+                print(f"Removed worktree: {path}")
+                return 0
 
         if args.cmd == "memory":
             if args.mem_cmd == "show":
@@ -758,6 +807,7 @@ def main(argv: list[str] | None = None) -> int:
         SqlFirewallError,
         InstallError,
         TransportError,
+        WorktreeError,
         MemoryBudgetError,
         FileNotFoundError,
         ValueError,

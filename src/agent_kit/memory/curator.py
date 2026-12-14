@@ -58,21 +58,54 @@ class LearningCurator:
         self.require_approval = require_approval
         self.skill_min_occurrences = skill_synthesis_min_occurrences
         self.proposals_path = store.project_mem_dir / "proposals.yaml"
+        self.proposals_dir = store.project_mem_dir / "proposals"
         self.observations_path = store.project_mem_dir / "observations.jsonl"
         self.staged_skills_dir = store.project_mem_dir / "staged_skills"
 
     def load_proposals(self) -> list[dict[str, Any]]:
-        if not self.proposals_path.is_file():
-            return []
-        loaded = yaml.safe_load(self.proposals_path.read_text(encoding="utf-8")) or []
-        return loaded if isinstance(loaded, list) else []
+        by_id: dict[str, dict[str, Any]] = {}
+        if self.proposals_path.is_file():
+            loaded = yaml.safe_load(self.proposals_path.read_text(encoding="utf-8")) or []
+            if isinstance(loaded, list):
+                for item in loaded:
+                    if isinstance(item, dict) and item.get("id"):
+                        by_id[str(item["id"])] = item
+        if self.proposals_dir.is_dir():
+            for pfile in sorted(self.proposals_dir.glob("*.yaml")):
+                try:
+                    item = yaml.safe_load(pfile.read_text(encoding="utf-8"))
+                except yaml.YAMLError:
+                    continue
+                if isinstance(item, dict) and item.get("id"):
+                    by_id[str(item["id"])] = item
+        return list(by_id.values())
 
     def save_proposals(self, proposals: list[dict[str, Any]]) -> None:
         self.store.project_mem_dir.mkdir(parents=True, exist_ok=True)
-        self.proposals_path.write_text(
-            yaml.safe_dump(proposals, sort_keys=False, allow_unicode=True),
-            encoding="utf-8",
-        )
+        self.proposals_dir.mkdir(parents=True, exist_ok=True)
+        legacy_ids: set[str] = set()
+        if self.proposals_path.is_file():
+            loaded = yaml.safe_load(self.proposals_path.read_text(encoding="utf-8")) or []
+            if isinstance(loaded, list):
+                legacy_ids = {str(x.get("id")) for x in loaded if isinstance(x, dict) and x.get("id")}
+
+        legacy_list: list[dict[str, Any]] = []
+        for item in proposals:
+            pid = str(item.get("id") or "")
+            if not pid:
+                continue
+            if pid in legacy_ids and not (self.proposals_dir / f"{pid}.yaml").is_file():
+                legacy_list.append(item)
+            else:
+                (self.proposals_dir / f"{pid}.yaml").write_text(
+                    yaml.safe_dump(item, sort_keys=False, allow_unicode=True),
+                    encoding="utf-8",
+                )
+        if legacy_list or self.proposals_path.is_file():
+            self.proposals_path.write_text(
+                yaml.safe_dump(legacy_list, sort_keys=False, allow_unicode=True),
+                encoding="utf-8",
+            )
 
     def pending_proposals(self) -> list[dict[str, Any]]:
         return [p for p in self.load_proposals() if p.get("status") == "pending"]
@@ -316,3 +349,136 @@ class LearningCurator:
                 self.save_proposals(proposals)
                 return
         raise KeyError(f"Pending proposal {proposal_id!r} not found.")
+
+    def prune_expired_proposals(self, *, ttl_days: int = 14) -> list[str]:
+        now = dt.datetime.now(dt.timezone.utc)
+        cutoff = now - dt.timedelta(days=ttl_days)
+        proposals = self.load_proposals()
+        archived: list[str] = []
+        for item in proposals:
+            if item.get("status") != "pending":
+                continue
+            created_raw = str(item.get("created_at") or "").strip()
+            if not created_raw:
+                continue
+            try:
+                created_dt = dt.datetime.fromisoformat(created_raw.replace("Z", "+00:00"))
+            except ValueError:
+                continue
+            if created_dt < cutoff:
+                self.store.record_episode(
+                    category="archived_proposal",
+                    title=str(item.get("title") or item.get("id")),
+                    content=str(item.get("content") or ""),
+                    tags=["expired_proposal", str(item.get("kind", "memory"))],
+                )
+                item["status"] = "archived_ttl"
+                item["archived_at"] = now.isoformat()
+                archived.append(str(item["id"]))
+        if archived:
+            self.save_proposals(proposals)
+        return archived
+
+    def harvest_task_lessons(self, tdir: Path, state: dict[str, Any]) -> dict[str, Any]:
+        from agent_kit.memory.miner import _classify_cluster
+
+        task_id = str(state.get("task", {}).get("id") or tdir.name)
+        scope_files = [str(f) for f in (state.get("scope", {}).get("files") or [])]
+        pattern_counts: dict[str, int] = {}
+        if self.store.lessons_path.is_file():
+            for line in self.store.lessons_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+                if not line.strip():
+                    continue
+                try:
+                    pk = str(json.loads(line).get("pattern_key") or "")
+                    if pk:
+                        pattern_counts[pk] = pattern_counts.get(pk, 0) + 1
+                except json.JSONDecodeError:
+                    continue
+
+        recorded = 0
+        staged: list[str] = []
+        for finding in state.get("findings", []) or []:
+            sev = str(finding.get("severity") or "P2").upper()
+            disp = str(finding.get("disposition") or "open")
+            summary = str(finding.get("summary") or "").strip()
+            note = str(finding.get("note") or "").strip()
+            if not summary:
+                continue
+            if disp == "rejected-false-positive":
+                self.record_observation(
+                    "false_positive_finding",
+                    {"finding_id": finding.get("id", "FP"), "reviewer": finding.get("source", "review"), "summary": f"{summary} ({note})"},
+                )
+                continue
+            if sev not in {"P0", "P1", "P2"}:
+                continue
+            pattern_key, domain = _classify_cluster(f"{summary} {note}")
+            new_count = pattern_counts.get(pattern_key, 0) + 1
+            pattern_counts[pattern_key] = new_count
+            self.store.record_structured_lesson(
+                pattern_key=pattern_key,
+                domain=domain,
+                severity=sev,
+                symptom=summary,
+                root_cause=f"Task {task_id} ({finding.get('file') or 'scope'})",
+                fix_pattern=note or "Resolved in task review cycle",
+                files_glob=scope_files[:5],
+                source_task=task_id,
+                recurrence_count=new_count,
+            )
+            recorded += 1
+            if sev in {"P0", "P1"} or new_count >= self.skill_min_occurrences:
+                prop = self.stage_proposal(
+                    kind="project_memory",
+                    title=f"[{sev}][{pattern_key}] Guard from {task_id} ({new_count}x)",
+                    content=f"{summary[:140]} -> {note[:100] or 'Enforce via Level 3 check/test'}",
+                    trigger=f"task_harvest_{task_id}",
+                )
+                if prop.get("status") == "pending":
+                    staged.append(str(prop["id"]))
+
+        for dec in state.get("decisions", []) or []:
+            did = str(dec.get("id") or "D")
+            body = str(dec.get("decision") or dec.get("summary_vi") or "").strip()
+            if body:
+                self.store.record_episode(
+                    category="task_decision",
+                    title=f"{task_id} {did}: {dec.get('topic', '')}",
+                    content=body,
+                    tags=["decision", task_id],
+                )
+
+        return {"task_id": task_id, "lessons_recorded": recorded, "proposals_staged": staged}
+
+    def compute_learning_metrics(self) -> dict[str, Any]:
+        lessons: list[dict[str, Any]] = []
+        if self.store.lessons_path.is_file():
+            for line in self.store.lessons_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+                if not line.strip():
+                    continue
+                try:
+                    lessons.append(json.loads(line))
+                except json.JSONDecodeError:
+                    continue
+        cluster_counts: dict[str, int] = {}
+        p0_p1 = 0
+        for item in lessons:
+            pk = str(item.get("pattern_key") or "unknown")
+            cluster_counts[pk] = cluster_counts.get(pk, 0) + 1
+            if str(item.get("severity") or "").upper() in {"P0", "P1"}:
+                p0_p1 += 1
+        recurring = {k: v for k, v in cluster_counts.items() if v >= 2}
+        proposals = self.load_proposals()
+        scoped_count = len(list(self.store.scoped_dir.glob("*.md"))) if self.store.scoped_dir.is_dir() else 0
+        active_guards = len(self.store.load_active_ephemeral_guards())
+        return {
+            "total_lessons": len(lessons),
+            "p0_p1_lessons": p0_p1,
+            "recurring_pattern_count": len(recurring),
+            "top_clusters": dict(sorted(cluster_counts.items(), key=lambda kv: -kv[1])[:8]),
+            "pending_proposals": sum(1 for p in proposals if p.get("status") == "pending"),
+            "approved_proposals": sum(1 for p in proposals if p.get("status") == "approved"),
+            "scoped_memory_files": scoped_count,
+            "active_ephemeral_guards": active_guards,
+        }
