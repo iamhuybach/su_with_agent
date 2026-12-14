@@ -130,6 +130,7 @@ class MemoryStore:
         if not self.project_md_path.is_file():
             self._atomic_write_text(self.project_md_path, DEFAULT_PROJECT_HEADER)
         self._init_fts_db()
+        self.sync_project_jsonl_to_fts()
 
     def _init_fts_db(self) -> None:
         for attempt in range(2):
@@ -158,6 +159,15 @@ class MemoryStore:
                             title,
                             content,
                             tags
+                        )
+                        """
+                    )
+                    conn.execute(
+                        """
+                        CREATE TABLE IF NOT EXISTS sync_state (
+                            source_key TEXT PRIMARY KEY,
+                            size_bytes INTEGER NOT NULL,
+                            mtime_ns INTEGER NOT NULL
                         )
                         """
                     )
@@ -419,6 +429,92 @@ class MemoryStore:
                 matched.append((domain, body[:max_chars_per_scope]))
         return matched
 
+    def sync_project_jsonl_to_fts(self) -> int:
+        """Auto-hydrate local SQLite FTS5 from git-tracked project JSONL logs on fresh machines."""
+        self._init_fts_db()
+        sources = (
+            ("ledger", self.ledger_path),
+            ("lessons", self.lessons_path),
+        )
+        inserted = 0
+        with contextlib.closing(self._connect_db()) as conn, conn:
+            for kind, path in sources:
+                if not path.is_file():
+                    continue
+                stat = path.stat()
+                source_key = f"{self.project_id}:{path.resolve().as_posix()}"
+                row = conn.execute(
+                    "SELECT size_bytes, mtime_ns FROM sync_state WHERE source_key = ?",
+                    (source_key,),
+                ).fetchone()
+                if row and row[0] == stat.st_size and row[1] == stat.st_mtime_ns:
+                    continue
+
+                for line in path.read_text(encoding="utf-8", errors="ignore").splitlines():
+                    if not line.strip():
+                        continue
+                    try:
+                        obj = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if not isinstance(obj, dict):
+                        continue
+                    if kind == "ledger":
+                        proj = str(obj.get("project_id") or self.project_id)
+                        cat = str(obj.get("category") or "historical_lesson")
+                        title = str(obj.get("title") or "").strip()
+                        content = str(obj.get("content") or "").strip()
+                        tags_raw = obj.get("tags") or []
+                        tag_str = ",".join(str(t) for t in tags_raw) if isinstance(tags_raw, list) else str(tags_raw)
+                        created_at = str(obj.get("created_at") or dt.datetime.now(dt.timezone.utc).isoformat())
+                        ep_id = str(obj.get("episode_id") or "").strip()
+                        if not ep_id:
+                            raw_key = f"{proj}:{cat}:{title}:{content}"
+                            ep_id = "ep-" + hashlib.sha256(raw_key.encode("utf-8")).hexdigest()[:12]
+                    else:
+                        proj = str(obj.get("project_id") or self.project_id)
+                        cat = "structured_lesson"
+                        pk = str(obj.get("pattern_key") or "lesson")
+                        domain = str(obj.get("domain") or "general")
+                        sev = str(obj.get("severity") or "P2").upper()
+                        symptom = str(obj.get("symptom") or "").strip()
+                        fix_pat = str(obj.get("fix_pattern") or "").strip()
+                        root_cause = str(obj.get("root_cause") or "").strip()
+                        src_task = str(obj.get("source_task") or "").strip()
+                        title = f"{pk} ({src_task or domain})"
+                        content = f"[{sev}][{domain}] {symptom} -> Fix: {fix_pat}"
+                        if root_cause:
+                            content += f" (Cause: {root_cause})"
+                        tag_str = ",".join([domain, sev.lower(), pk])
+                        created_at = str(obj.get("created_at") or dt.datetime.now(dt.timezone.utc).isoformat())
+                        raw_key = f"{proj}:{cat}:{title}:{content}"
+                        ep_id = "ep-" + hashlib.sha256(raw_key.encode("utf-8")).hexdigest()[:12]
+
+                    if not title or not content:
+                        continue
+                    exists = conn.execute(
+                        "SELECT 1 FROM episodes WHERE episode_id = ?", (ep_id,)
+                    ).fetchone()
+                    if not exists:
+                        conn.execute(
+                            "INSERT INTO episodes (episode_id, project_id, category, title, content, tags, created_at) "
+                            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                            (ep_id, proj, cat, title, content, tag_str, created_at),
+                        )
+                        conn.execute(
+                            "INSERT INTO episodes_fts (episode_id, project_id, category, title, content, tags) "
+                            "VALUES (?, ?, ?, ?, ?, ?)",
+                            (ep_id, proj, cat, title, content, tag_str),
+                        )
+                        inserted += 1
+
+                conn.execute(
+                    "INSERT INTO sync_state (source_key, size_bytes, mtime_ns) VALUES (?, ?, ?) "
+                    "ON CONFLICT(source_key) DO UPDATE SET size_bytes = excluded.size_bytes, mtime_ns = excluded.mtime_ns",
+                    (source_key, stat.st_size, stat.st_mtime_ns),
+                )
+        return inserted
+
     def search_episodes(
         self,
         query: str,
@@ -427,7 +523,7 @@ class MemoryStore:
         limit: int = 8,
     ) -> list[EpisodeHit]:
         """Full-text search across past sessions, bug fixes, and user corrections (0 idle tokens)."""
-        self._init_fts_db()
+        self.sync_project_jsonl_to_fts()
         # Sanitize FTS5 query tokens safely into quoted terms
         tokens = [tok.replace('"', "") for tok in query.split() if tok.strip()]
         if not tokens:

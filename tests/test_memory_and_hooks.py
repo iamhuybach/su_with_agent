@@ -321,3 +321,31 @@ def test_per_file_proposals_harvest_pre_task_recall_metrics_and_worktree(tmp_pat
         "worktree /repo-wt-a\nHEAD 1111222233334444\nbranch refs/heads/task/a\n"
     )
     assert len(wts) == 2 and wts[1].branch == "task/a"
+
+
+def test_fresh_machine_auto_hydrates_fts5_from_repo_jsonl(tmp_path: Path) -> None:
+    repo = tmp_path / "cloned_repo"
+    mem_dir = repo / ".ai" / "memory"
+    mem_dir.mkdir(parents=True)
+    (mem_dir / "ledger.jsonl").write_text(
+        '{"episode_id": "ep-remote000001", "project_id": "multi-host", "category": "historical_decision", '
+        '"title": "Use text[] ANY", "content": "Always bind text[] with = ANY instead of array contains.", '
+        '"tags": ["postgres"], "created_at": "2026-12-14T00:00:00+00:00"}\n',
+        encoding="utf-8",
+    )
+    (mem_dir / "lessons.jsonl").write_text(
+        '{"lesson_id": "les-remote000001", "project_id": "multi-host", "pattern_key": "merge_null_safe", '
+        '"domain": "data_pipeline", "severity": "P0", "symptom": "Plain equals duplicates rows on null key", '
+        '"root_cause": "Delta MERGE ON", "fix_pattern": "Use null-safe <=> equality", '
+        '"source_task": "20261203-demo", "created_at": "2026-12-14T00:00:00+00:00"}\n',
+        encoding="utf-8",
+    )
+
+    fresh_home = tmp_path / "machine_b_home"
+    store_b = MemoryStore(repo, project_id="multi-host", global_home=fresh_home)
+    hits_ledger = store_b.search_episodes("text[] ANY", project_only=True)
+    hits_lesson = store_b.search_episodes("null-safe equality", project_only=True)
+    assert len(hits_ledger) == 1 and hits_ledger[0].episode_id == "ep-remote000001"
+    assert len(hits_lesson) == 1 and "Delta MERGE ON" in hits_lesson[0].content
+    # Second sync is a fast-path no-op (zero duplicates)
+    assert store_b.sync_project_jsonl_to_fts() == 0
